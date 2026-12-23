@@ -41,7 +41,7 @@ runs:
         read -ra packages <<< "$PACKAGES"
         # One that says nothing readable is told of when it's built.
         said=$(for package in "${packages[@]}"; do
-          som package system "$package" || echo "::warning::couldn't tell what $package needs installed" >&2
+          som package system "$PWD/$package" || echo "::warning::couldn't tell what $package needs installed" >&2
         done | sort -u)
         if [ -z "$said" ]; then exit 0; fi
         mapfile -t libraries <<< "$said"
