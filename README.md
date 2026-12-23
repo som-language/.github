@@ -21,3 +21,9 @@ jobs:
     #   brew: sdl3
     #   gpu: true # its tests need one
 ```
+
+And this, as `.gitattributes`, for GitHub to highlight its som, as Rust, without counting it as Rust:
+
+```
+*.som linguist-language=Rust linguist-detectable=false
+```
