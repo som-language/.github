@@ -97,20 +97,25 @@ jobs:
         run: som check .
 
       # On a push the package is laid out the one way and given every suggested fix, committed
-      # only if it passes again after. A push with the job's own token starts no new run.
+      # only if it passes again after. A fix that breaks it is som's mistake, not the package's:
+      # then it's only laid out. A push with the job's own token starts no new run.
       - name: Tidy
         if: github.event_name == 'push'
         run: |
           som format .
-          som check --hints --fix . || true
-          som format .
+          som check --hints --fix . > /dev/null 2>&1 || true
+          som format . || true
+          if ! git diff --quiet -- '*.som' && ! { som test . && som check .; }; then
+            echo "::warning::som check --hints --fix breaks this package: its fixes are left out"
+            git diff -- '*.som'
+            git checkout -- '*.som'
+            som format .
+          fi
           git add -A -- '*.som'
           if git diff --cached --quiet; then
             echo "Nothing to tidy."
             exit 0
           fi
-          som test .
-          som check .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "tidy: format, and apply suggested fixes"
@@ -122,5 +127,6 @@ jobs:
       - uses: Somfic/som/action@main
         if: github.event_name == 'push'
         with:
+          code: '@package.som *.c *.cpp *.h *.js *.patch'
           prerelease-branch: dev
           som-path: ${{ env.SOM }}
