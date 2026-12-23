@@ -1,9 +1,9 @@
 name: setup som
-description: Installs som, the zig it compiles C with, and C libraries, on a Linux runner
+description: Installs som, the zig it compiles C with, and the C libraries packages need, on a Linux runner
 
 inputs:
-  brew:
-    description: C libraries, as Homebrew calls them, `sdl3 wgpu-native`
+  packages:
+    description: Folders of packages, `new old`. What each says has to be installed is, by `som package system`
     default: ""
   som-version:
     description: The tag of the som release to use, `v0.38.0`, or `latest`
@@ -32,13 +32,19 @@ runs:
         "$RUNNER_TEMP/som/som" --version
 
     - name: Install C libraries
-      if: inputs.brew != ''
+      if: inputs.packages != ''
       shell: bash
       env:
-        LIBRARIES: ${{ inputs.brew }}
+        PACKAGES: ${{ inputs.packages }}
       run: |
         brew=/home/linuxbrew/.linuxbrew/bin/brew
-        read -ra libraries <<< "$LIBRARIES"
+        read -ra packages <<< "$PACKAGES"
+        # One that says nothing readable is told of when it's built.
+        said=$(for package in "${packages[@]}"; do
+          som package system "$package" || echo "::warning::couldn't tell what $package needs installed" >&2
+        done | sort -u)
+        if [ -z "$said" ]; then exit 0; fi
+        mapfile -t libraries <<< "$said"
         "$brew" install --quiet "${libraries[@]}"
         include="" lib=""
         for library in "${libraries[@]}"; do

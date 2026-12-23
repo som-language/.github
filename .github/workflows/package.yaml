@@ -12,10 +12,6 @@ name: package
 on:
   workflow_call:
     inputs:
-      brew:
-        description: C libraries the package needs installed, as Homebrew calls them, `sdl3 wgpu-native`
-        type: string
-        default: ""
       gpu:
         description: Whether the package's tests need a GPU. They get one in software, Mesa's
         type: boolean
@@ -46,7 +42,7 @@ jobs:
 
       - uses: som-language/.github/setup@main
         with:
-          brew: ${{ inputs.brew }}
+          packages: .
           som-version: ${{ inputs.som-version }}
 
       - name: Install a GPU in software
@@ -100,6 +96,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           commit=$(git rev-parse HEAD)
+          # Waiting keeps a runner from the registry's own run, so not for what is no version anyway.
+          name=$(som package . | sed -n 's/^name //p')
+          last=$(gh api -H 'Accept: application/vnd.github.raw' "repos/som-language/registry/contents/packages/$name" 2> /dev/null \
+            | grep -oE '[0-9a-f]{40}$' | tail -n 1) || true
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- . ':!*.md' ':!.github' ':!.gitignore' ':!.gitattributes' 2> /dev/null; then
+            echo "Only documentation or CI changed since the last version."
+            exit 0
+          fi
           if [ -z "$REGISTRY_TOKEN" ]; then
             echo "::notice::no REGISTRY_TOKEN: the registry finds this within a quarter of an hour, and its release is made by the next run"
             exit 0

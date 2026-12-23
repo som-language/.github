@@ -18,11 +18,11 @@ jobs:
     permissions:
       contents: write
     secrets: inherit
-    # C libraries it needs installed, if any, as Homebrew calls them:
     # with:
-    #   brew: sdl3
     #   gpu: true # its tests need one
 ```
+
+What its `@package.som` says has to be installed is (`som package system`), its packages' too.
 
 And this, as `.gitattributes`, for GitHub to highlight its som, as Rust, without counting it as Rust:
 
