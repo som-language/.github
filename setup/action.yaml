@@ -30,11 +30,14 @@ runs:
         tar -xzf "$RUNNER_TEMP/som.tar.gz" -C "$RUNNER_TEMP/som" --strip-components 1
         echo "$RUNNER_TEMP/som" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/som/som" --version
-        # What a build runs of its packages was looked at before it got here. A som that doesn't ask has no
-        # such option.
-        if "$RUNNER_TEMP/som/som" build --help | grep -- --accept > /dev/null; then
-          echo "SOM_ACCEPT=--accept" >> "$GITHUB_ENV"
-        fi
+        # What a build runs of its packages was looked at before it got here. 0.41.4 calls it `--accept`, and a som
+        # before that doesn't ask.
+        for option in --trust --accept; do
+          if "$RUNNER_TEMP/som/som" build --help | grep -- "$option" > /dev/null; then
+            echo "SOM_TRUST=$option" >> "$GITHUB_ENV"
+            break
+          fi
+        done
 
     - name: Install C libraries
       if: inputs.packages != ''
