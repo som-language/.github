@@ -1,0 +1,116 @@
+name: package
+
+# The CI and releases of every som package. A package's own workflow only calls this one, so
+# what changes here changes for all of them at their next run:
+#
+#   jobs:
+#     package:
+#       uses: som-language/.github/.github/workflows/package.yaml@main
+#       permissions:
+#         contents: write
+on:
+  workflow_call:
+    inputs:
+      brew:
+        description: C libraries the package needs installed, as Homebrew calls them, `sdl3 wgpu-native`
+        type: string
+        default: ""
+      som-version:
+        description: The tag of the som release to use, `v0.38.0`, or `latest`
+        type: string
+        default: latest
+
+jobs:
+  package:
+    name: test and release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # A release pushes its tag before it publishes, so one that is cut short is left half done:
+    # only pull requests are replaced by a newer push.
+    concurrency:
+      group: package-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # a release needs the tags and the other branch
+
+      # What som compiles C with.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Install som
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOM_VERSION: ${{ inputs.som-version }}
+        run: |
+          tag=()
+          if [ "$SOM_VERSION" != latest ]; then tag=("$SOM_VERSION"); fi
+          gh release download "${tag[@]}" --repo Somfic/som \
+            --pattern 'som-*-x86_64-unknown-linux-gnu.tar.gz' --output "$RUNNER_TEMP/som.tar.gz"
+          mkdir "$RUNNER_TEMP/som"
+          tar -xzf "$RUNNER_TEMP/som.tar.gz" -C "$RUNNER_TEMP/som" --strip-components 1
+          echo "$RUNNER_TEMP/som/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/som/bin/som" --version
+
+      - name: Install C libraries
+        if: inputs.brew != ''
+        env:
+          LIBRARIES: ${{ inputs.brew }}
+        run: |
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          read -ra libraries <<< "$LIBRARIES"
+          "$brew" install --quiet "${libraries[@]}"
+          include="" lib=""
+          for library in "${libraries[@]}"; do
+            at=$("$brew" --prefix "$library")
+            include="$include${include:+:}$at/include"
+            lib="$lib${lib:+:}$at/lib"
+          done
+          {
+            echo "CPATH=$include"
+            echo "LIBRARY_PATH=$lib"
+            echo "LD_LIBRARY_PATH=$lib"
+          } >> "$GITHUB_ENV"
+
+      - name: Laid out
+        if: github.event_name == 'pull_request'
+        run: som format --check .
+
+      # First, as it also builds the package's C code, which `som check` looks for.
+      - name: Test
+        run: som test .
+
+      - name: Check
+        run: som check .
+
+      # On a push the package is laid out the one way and given every suggested fix, committed
+      # only if it passes again after. A push with the job's own token starts no new run.
+      - name: Tidy
+        if: github.event_name == 'push'
+        run: |
+          som format .
+          som check --hints --fix . || true
+          som format .
+          git add -A -- '*.som'
+          if git diff --cached --quiet; then
+            echo "Nothing to tidy."
+            exit 0
+          fi
+          som test .
+          som check .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "tidy: format, and apply suggested fixes"
+          # Someone may have pushed since: on top of theirs.
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+
+      # `main` releases stable versions, `dev` releases alphas of the next one.
+      - uses: Somfic/som/action@main
+        if: github.event_name == 'push'
+        with:
+          prerelease-branch: dev
+          som-path: ${{ runner.temp }}/som/bin/som
