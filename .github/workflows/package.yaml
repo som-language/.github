@@ -8,6 +8,7 @@ name: package
 #       uses: som-language/.github/.github/workflows/package.yaml@main
 #       permissions:
 #         contents: write
+#       secrets: inherit
 on:
   workflow_call:
     inputs:
@@ -23,6 +24,10 @@ on:
         description: The tag of the som release to use, `v0.38.0`, or `latest`
         type: string
         default: latest
+    secrets:
+      REGISTRY_TOKEN:
+        description: The organization's, which can run workflows of som-language/registry (Actions, read and write)
+        required: false
 
 jobs:
   package:
@@ -125,8 +130,22 @@ jobs:
 
       # `main` releases stable versions, `dev` releases alphas of the next one.
       - uses: Somfic/som/action@main
+        id: release
         if: github.event_name == 'push'
         with:
           code: '@package.som *.c *.cpp *.h *.js *.patch'
           prerelease-branch: dev
           som-path: ${{ env.SOM }}
+
+      # The registry asks every package for its releases when it's told to, and every quarter of an
+      # hour: without the token, a release is found then.
+      - name: Tell the registry
+        if: steps.release.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::no REGISTRY_TOKEN: the registry finds this release within a quarter of an hour"
+          elif ! gh workflow run update.yaml -R som-language/registry; then
+            echo "::warning::the registry couldn't be told: it finds this release within a quarter of an hour"
+          fi

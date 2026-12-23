@@ -16,6 +16,7 @@ jobs:
     uses: som-language/.github/.github/workflows/package.yaml@main
     permissions:
       contents: write
+    secrets: inherit
     # C libraries it needs installed, if any, as Homebrew calls them:
     # with:
     #   brew: sdl3
@@ -27,3 +28,7 @@ And this, as `.gitattributes`, for GitHub to highlight its som, as Rust, without
 ```
 *.som linguist-language=Rust linguist-detectable=false
 ```
+
+To be found by `package("name", "0.1")`, it's added to [the registry](https://github.com/som-language/registry), once.
+Each release then tells the registry, with the organization's secret `REGISTRY_TOKEN`: a fine-grained token for
+`som-language/registry` alone, with "Actions: read and write".
