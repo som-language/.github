@@ -1,6 +1,6 @@
 name: package
 
-# The CI and releases of every som package. A package's own workflow only calls this one, so
+# The CI of every som package. A package's own workflow only calls this one, so
 # what changes here changes for all of them at their next run:
 #
 #   jobs:
@@ -31,60 +31,23 @@ on:
 
 jobs:
   package:
-    name: test and release
+    name: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    # A release pushes its tag before it publishes, so one that is cut short is left half done:
-    # only pull requests are replaced by a newer push.
+    # A push may be tidied and pushed back: only pull requests are replaced by a newer one.
     concurrency:
       group: package-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # a release needs the tags and the other branch
+          fetch-depth: 0 # tidying goes on top of what's been pushed since
 
-      # What som compiles C with.
-      - uses: mlugg/setup-zig@v2
+      - uses: som-language/.github/setup@main
         with:
-          version: 0.17.1
-
-      - name: Install som
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOM_VERSION: ${{ inputs.som-version }}
-        run: |
-          tag=()
-          if [ "$SOM_VERSION" != latest ]; then tag=("$SOM_VERSION"); fi
-          gh release download "${tag[@]}" --repo Somfic/som \
-            --pattern 'som-*-x86_64-unknown-linux-gnu.tar.gz' --output "$RUNNER_TEMP/som.tar.gz"
-          mkdir "$RUNNER_TEMP/som"
-          tar -xzf "$RUNNER_TEMP/som.tar.gz" -C "$RUNNER_TEMP/som" --strip-components 1
-          som=$(find "$RUNNER_TEMP/som" -type f -name som)
-          dirname "$som" >> "$GITHUB_PATH"
-          echo "SOM=$som" >> "$GITHUB_ENV"
-          "$som" --version
-
-      - name: Install C libraries
-        if: inputs.brew != ''
-        env:
-          LIBRARIES: ${{ inputs.brew }}
-        run: |
-          brew=/home/linuxbrew/.linuxbrew/bin/brew
-          read -ra libraries <<< "$LIBRARIES"
-          "$brew" install --quiet "${libraries[@]}"
-          include="" lib=""
-          for library in "${libraries[@]}"; do
-            at=$("$brew" --prefix "$library")
-            include="$include${include:+:}$at/include"
-            lib="$lib${lib:+:}$at/lib"
-          done
-          {
-            echo "CPATH=$include"
-            echo "LIBRARY_PATH=$lib"
-            echo "LD_LIBRARY_PATH=$lib"
-          } >> "$GITHUB_ENV"
+          brew: ${{ inputs.brew }}
+          som-version: ${{ inputs.som-version }}
 
       - name: Install a GPU in software
         if: inputs.gpu
@@ -128,24 +91,53 @@ jobs:
           git pull --rebase origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"
 
-      # `main` releases stable versions, `dev` releases alphas of the next one.
-      - uses: Somfic/som/action@main
-        id: release
-        if: github.event_name == 'push'
-        with:
-          code: '@package.som *.c *.cpp *.h *.js *.patch'
-          prerelease-branch: dev
-          som-path: ${{ env.SOM }}
-
-      # The registry asks every package for its releases when it's told to, and every quarter of an
-      # hour: without the token, a release is found then.
+      # The registry makes a version of it, and works out which. Without the token it finds the commit by
+      # itself, within a quarter of an hour.
       - name: Tell the registry
-        if: steps.release.outputs.released == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
-          GH_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::no REGISTRY_TOKEN: the registry finds this release within a quarter of an hour"
-          elif ! gh workflow run update.yaml -R som-language/registry; then
-            echo "::warning::the registry couldn't be told: it finds this release within a quarter of an hour"
+          commit=$(git rev-parse HEAD)
+          if [ -z "$REGISTRY_TOKEN" ]; then
+            echo "::notice::no REGISTRY_TOKEN: the registry finds this within a quarter of an hour, and its release is made by the next run"
+            exit 0
           fi
+          if ! GH_TOKEN=$REGISTRY_TOKEN gh workflow run update.yaml -R som-language/registry \
+            -f repository="$GITHUB_REPOSITORY" -f commit="$commit"; then
+            echo "::warning::the registry couldn't be told: it finds this within a quarter of an hour"
+            exit 0
+          fi
+          for _ in $(seq 60); do
+            sleep 10
+            status=$(gh run list -R som-language/registry --workflow update.yaml --event workflow_dispatch --limit 50 \
+              --json displayTitle,status --jq "[.[] | select(.displayTitle | endswith(\"$commit\"))][0].status // \"\"") || true
+            if [ "$status" = completed ]; then exit 0; fi
+          done
+          echo "::warning::the registry took more than ten minutes: the release is made by the next run"
+
+      # For people to read: a program gets a version by what the registry says. One for each version that
+      # has none, so also those of runs before.
+      - name: Make the registry's versions releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=$(som package . | sed -n 's/^name //p')
+          raw() { gh api -H 'Accept: application/vnd.github.raw' "repos/som-language/registry/contents/$1" 2> /dev/null; }
+          if ! package=$(raw "packages/$name"); then
+            echo "The registry has no $name."
+            exit 0
+          fi
+          if ! grep -qix "repository github.com/$GITHUB_REPOSITORY" <<< "$package"; then
+            echo "The registry's $name is another repository's."
+            exit 0
+          fi
+          there=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          grep -E '^[0-9]+\.[0-9]+\.[0-9]+ [0-9a-f]{40}$' <<< "$package" | while read -r version commit; do
+            if grep -qx "v$version" <<< "$there"; then continue; fi
+            raw "changes/$name/$version.md" > "$RUNNER_TEMP/changes.md" || echo "Version $version." > "$RUNNER_TEMP/changes.md"
+            gh release create "v$version" --target "$commit" --title "v$version" --notes-file "$RUNNER_TEMP/changes.md" \
+              || echo "::warning::couldn't make a release of v$version"
+          done

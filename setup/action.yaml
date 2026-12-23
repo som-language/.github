@@ -1,0 +1,53 @@
+name: setup som
+description: Installs som, the zig it compiles C with, and C libraries, on a Linux runner
+
+inputs:
+  brew:
+    description: C libraries, as Homebrew calls them, `sdl3 wgpu-native`
+    default: ""
+  som-version:
+    description: The tag of the som release to use, `v0.38.0`, or `latest`
+    default: latest
+
+runs:
+  using: composite
+  steps:
+    - uses: mlugg/setup-zig@v2
+      with:
+        version: 0.17.1
+
+    - name: Install som
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOM_VERSION: ${{ inputs.som-version }}
+      run: |
+        tag=()
+        if [ "$SOM_VERSION" != latest ]; then tag=("$SOM_VERSION"); fi
+        gh release download "${tag[@]}" --repo Somfic/som \
+          --pattern 'som-*-x86_64-unknown-linux-gnu.tar.gz' --output "$RUNNER_TEMP/som.tar.gz"
+        mkdir "$RUNNER_TEMP/som"
+        tar -xzf "$RUNNER_TEMP/som.tar.gz" -C "$RUNNER_TEMP/som" --strip-components 1
+        echo "$RUNNER_TEMP/som" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/som/som" --version
+
+    - name: Install C libraries
+      if: inputs.brew != ''
+      shell: bash
+      env:
+        LIBRARIES: ${{ inputs.brew }}
+      run: |
+        brew=/home/linuxbrew/.linuxbrew/bin/brew
+        read -ra libraries <<< "$LIBRARIES"
+        "$brew" install --quiet "${libraries[@]}"
+        include="" lib=""
+        for library in "${libraries[@]}"; do
+          at=$("$brew" --prefix "$library")
+          include="$include${include:+:}$at/include"
+          lib="$lib${lib:+:}$at/lib"
+        done
+        {
+          echo "CPATH=$include"
+          echo "LIBRARY_PATH=$lib"
+          echo "LD_LIBRARY_PATH=$lib"
+        } >> "$GITHUB_ENV"
