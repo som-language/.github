@@ -15,6 +15,10 @@ on:
         description: C libraries the package needs installed, as Homebrew calls them, `sdl3 wgpu-native`
         type: string
         default: ""
+      gpu:
+        description: Whether the package's tests need a GPU. They get one in software, Mesa's
+        type: boolean
+        default: false
       som-version:
         description: The tag of the som release to use, `v0.38.0`, or `latest`
         type: string
@@ -52,8 +56,10 @@ jobs:
             --pattern 'som-*-x86_64-unknown-linux-gnu.tar.gz' --output "$RUNNER_TEMP/som.tar.gz"
           mkdir "$RUNNER_TEMP/som"
           tar -xzf "$RUNNER_TEMP/som.tar.gz" -C "$RUNNER_TEMP/som" --strip-components 1
-          echo "$RUNNER_TEMP/som/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/som/bin/som" --version
+          som=$(find "$RUNNER_TEMP/som" -type f -name som)
+          dirname "$som" >> "$GITHUB_PATH"
+          echo "SOM=$som" >> "$GITHUB_ENV"
+          "$som" --version
 
       - name: Install C libraries
         if: inputs.brew != ''
@@ -74,6 +80,10 @@ jobs:
             echo "LIBRARY_PATH=$lib"
             echo "LD_LIBRARY_PATH=$lib"
           } >> "$GITHUB_ENV"
+
+      - name: Install a GPU in software
+        if: inputs.gpu
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
 
       - name: Laid out
         if: github.event_name == 'pull_request'
@@ -113,4 +123,4 @@ jobs:
         if: github.event_name == 'push'
         with:
           prerelease-branch: dev
-          som-path: ${{ runner.temp }}/som/bin/som
+          som-path: ${{ env.SOM }}

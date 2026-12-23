@@ -19,4 +19,5 @@ jobs:
     # C libraries it needs installed, if any, as Homebrew calls them:
     # with:
     #   brew: sdl3
+    #   gpu: true # its tests need one
 ```
