@@ -30,6 +30,11 @@ runs:
         tar -xzf "$RUNNER_TEMP/som.tar.gz" -C "$RUNNER_TEMP/som" --strip-components 1
         echo "$RUNNER_TEMP/som" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/som/som" --version
+        # What a build runs of its packages was looked at before it got here. A som that doesn't ask has no
+        # such option.
+        if "$RUNNER_TEMP/som/som" build --help | grep -- --accept > /dev/null; then
+          echo "SOM_ACCEPT=--accept" >> "$GITHUB_ENV"
+        fi
 
     - name: Install C libraries
       if: inputs.packages != ''

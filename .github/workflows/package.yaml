@@ -55,7 +55,7 @@ jobs:
 
       # First, as it also builds the package's C code, which `som check` looks for.
       - name: Test
-        run: som test .
+        run: som test $SOM_ACCEPT .
 
       - name: Check
         run: som check .
@@ -69,7 +69,7 @@ jobs:
           som format .
           som check --hints --fix . > /dev/null 2>&1 || true
           som format . || true
-          if ! git diff --quiet -- '*.som' && ! { som test . && som check .; }; then
+          if ! git diff --quiet -- '*.som' && ! { som test $SOM_ACCEPT . && som check .; }; then
             echo "::warning::som check --hints --fix breaks this package: its fixes are left out"
             git diff -- '*.som'
             git checkout -- '*.som'
